@@ -35,7 +35,7 @@ local CONFIG = {
     ActivityInterval = 25,               -- interval anti AFK ringan (detik)
     GapMin           = 0.3,              -- jeda minimum antar aksi (detik)
     GapMax           = 0.5,
-    PosJitter        = 0.25,             -- geser posisi place (studs); 0 = mati
+    PosJitter        = 0.1,             -- geser posisi place (studs); 0 = mati
     MacroDir         = "TDMacros",
     SettingsFile     = "TDMacro_Settings.json",
     LogFile          = "TDMacro_LastLog.txt",
