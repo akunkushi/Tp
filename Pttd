@@ -3,7 +3,7 @@
     Record/Play: Place, Upgrade, Sell, Target
     Fitur: Save/Load/Delete makro, Auto Play (rejoin), Auto Replay (kirim Again 1x),
            Auto Speed 1.5x/2x, Auto Vote Difficulty (jeda 7 detik),
-           Anti AFK (ringan), Auto Summon x10, Replay @Wave (endless), Match-End Guard,
+           Anti AFK (ringan), Auto Summon x10, Sell All @Wave, Match-End Guard,
            Diagnosis teleport/AFK + Copy Log
 
     Perubahan v2.6:
@@ -11,7 +11,7 @@
     - Jeda acak minimum antar aksi (humanGap) + jitter posisi ringan + retry lebih acak
     - Log diagnosis tambahan saat fase akhir match (event non-RS, attribute, GUI baru)
     - Tambahan: Auto Summon x10 (RollUnit) dengan tombol ON/OFF di tab Auto
-    - Tambahan: Replay @Wave (mode endless), ON/OFF + kolom angka wave di tab Auto
+    - Tambahan: Sell All @Wave (jual semua tower sendiri saat wave target), ON/OFF + kolom wave di tab Auto
 ]]
 
 ----------------------------------------------------------------
@@ -31,7 +31,6 @@ local CONFIG = {
     SummonRemote     = "RollUnit",
     SummonAmount     = 10,
     SummonDelay      = 1.5,              -- jeda antar summon (detik)
-    EndlessAction    = nil,              -- opsional: function() ... end (ganti aksi replay endless)
     RetryDelay       = 0.4,
     VoteDelay        = 7,                -- jeda sebelum auto vote (detik)
     ActivityInterval = 25,               -- interval anti AFK ringan (detik)
@@ -87,7 +86,7 @@ local settings = {
     selected = nil, autoPlay = false, autoReplay = false,
     autoSpeed = 0, autoVote = false, difficulty = "Medium",
     antiAfk = false, autoSummon = false,
-    endlessReplay = false, endlessWave = 101,
+    sellAll = false, sellWave = 101,
     deleted = {},
 }
 local DIFFS = {"Easy", "Medium", "Hard", "Insane", "Nightmare"}
@@ -1591,30 +1590,30 @@ local setAutoSummon = makeToggle("Summon x" .. CONFIG.SummonAmount, 154, 160, 13
     saveSettings()
     log("Auto Summon x" .. CONFIG.SummonAmount .. ": " .. (v and "ON" or "OFF"), COL.warn)
 end)
-local endlessBox
-local setEndlessReplay = makeToggle("Replay @Wave", 8, 192, 170, function(v)
-    settings.endlessReplay = v
+local sellBox
+local setSellAll = makeToggle("Sell All @Wave", 8, 192, 170, function(v)
+    settings.sellAll = v
     saveSettings()
-    log("Replay @Wave " .. tostring(settings.endlessWave) .. ": " .. (v and "ON" or "OFF"), COL.warn)
+    log("Sell All @Wave " .. tostring(settings.sellWave) .. ": " .. (v and "ON" or "OFF"), COL.warn)
 end)
-endlessBox = mk("TextBox", {
+sellBox = mk("TextBox", {
     Position = UDim2.new(0, 182, 0, 192), Size = UDim2.new(0, 110, 0, 28),
     BackgroundColor3 = Color3.fromRGB(14, 15, 20), TextColor3 = Color3.new(1, 1, 1),
     PlaceholderText = "wave", PlaceholderColor3 = Color3.fromRGB(120, 125, 140),
-    Text = tostring(settings.endlessWave), Font = Enum.Font.Code, TextSize = 13,
+    Text = tostring(settings.sellWave), Font = Enum.Font.Code, TextSize = 13,
     ClearTextOnFocus = false, BorderSizePixel = 0,
 }, pageAuto)
-corner(endlessBox, 6)
-endlessBox.FocusLost:Connect(function()
-    local n = math.floor(tonumber(endlessBox.Text) or 0)
+corner(sellBox, 6)
+sellBox.FocusLost:Connect(function()
+    local n = math.floor(tonumber(sellBox.Text) or 0)
     if n >= 2 then
-        settings.endlessWave = n
+        settings.sellWave = n
         saveSettings()
-        log("Target wave replay endless: " .. n, COL.ok)
+        log("Target wave sell all: " .. n, COL.ok)
     else
         log("Wave tidak valid (minimal 2).", COL.bad)
     end
-    endlessBox.Text = tostring(settings.endlessWave)
+    sellBox.Text = tostring(settings.sellWave)
 end)
 local speedModeBtn = btn(pageAuto, "Hitung speed: Auto", 8, 224, 284, 28, C.gray, 12)
 speedModeBtn.MouseButton1Click:Connect(function()
@@ -1676,32 +1675,64 @@ task.spawn(function()
 end)
 
 ----------------------------------------------------------------
--- REPLAY @WAVE (endless): kirim aksi replay sekali saat wave >= target
+-- SELL ALL @WAVE: jual semua tower milik sendiri saat wave >= target
 ----------------------------------------------------------------
-local endlessArmed = true
+local function listOwnTowers()
+    local out = {}
+    local folder = workspace:FindFirstChild("Towers")
+    if folder then
+        for _, inst in ipairs(folder:GetChildren()) do
+            if isOwnTower(inst) then out[#out + 1] = inst end
+        end
+    end
+    return out
+end
+
+local function sellAllTowers()
+    if not R.Sell then
+        log("Remote SellTower tidak ada, sell all gagal.", COL.bad)
+        return
+    end
+    local total, sold = 0, 0
+    for pass = 1, 3 do
+        local list = listOwnTowers()
+        if #list == 0 then break end
+        if pass == 1 then
+            total = #list
+            log("Sell all: " .. total .. " tower dijual...", COL.warn)
+        end
+        for _, inst in ipairs(list) do
+            if not alive then return end
+            if inst.Parent then
+                local ok, res = pcall(function() return R.Sell:InvokeServer(inst) end)
+                if ok and isSuccess(res) then sold = sold + 1 end
+                task.wait(0.15 + math.random() * 0.2)
+            end
+        end
+        task.wait(0.5)
+    end
+    local left = #listOwnTowers()
+    if total == 0 then
+        log("Sell all: tidak ada tower milik kamu di workspace.Towers.", COL.bad)
+    else
+        log(string.format("Sell all selesai: %d/%d terjual, sisa %d.", sold, total, left),
+            left == 0 and COL.ok or COL.warn)
+    end
+end
+
+local sellArmed = true
 task.spawn(function()
     while alive do
         task.wait(1)
-        local target = tonumber(settings.endlessWave) or 101
+        local target = tonumber(settings.sellWave) or 101
         local w = state.wave
         if w < target then
-            endlessArmed = true -- wave kembali ke awal = match baru, siap lagi
-        elseif settings.endlessReplay and endlessArmed and not matchOver and not recording then
-            endlessArmed = false
-            log("Wave " .. tostring(w) .. " tercapai (target " .. target .. "), replay...", COL.warn)
+            sellArmed = true -- wave kembali ke awal = match baru, siap lagi
+        elseif settings.sellAll and sellArmed and not matchOver and not recording then
+            sellArmed = false
+            log("Wave " .. tostring(w) .. " tercapai (target " .. target .. "), sell all tower.", COL.warn)
             if playing then stopPlay(true) end
-            if CONFIG.EndlessAction then
-                pcall(CONFIG.EndlessAction)
-            elseif R.Match then
-                pcall(function() R.Match:FireServer("Again") end)
-            else
-                log("Remote MatchAction tidak ada, replay endless gagal.", COL.bad)
-            end
-            task.delay(15, function()
-                if alive and settings.endlessReplay and state.wave >= target then
-                    log("Wave masih >= target 15 detik setelah replay; aksi mungkin tidak cocok untuk endless (lihat CONFIG.EndlessAction).", COL.bad)
-                end
-            end)
+            pcall(sellAllTowers)
         end
     end
 end)
@@ -1765,8 +1796,8 @@ task.spawn(function()
     setAntiAfkToggle(settings.antiAfk, true)
     setAntiAfk(settings.antiAfk)
     setAutoSummon(settings.autoSummon, true)
-    setEndlessReplay(settings.endlessReplay, true)
-    endlessBox.Text = tostring(settings.endlessWave)
+    setSellAll(settings.sellAll, true)
+    sellBox.Text = tostring(settings.sellWave)
     diffBtn.Text = "Diff: " .. tostring(settings.difficulty)
 
     if settings.selected then
